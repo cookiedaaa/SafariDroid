@@ -225,6 +225,23 @@ static void watchHome(void) {
       NSLog(@"%s: %s", kHomeReady, strerror(errno));
     else {
       NSLog(@"the Home Screen is up");
+      // SafariDroid: Safari is the whole app. As soon as SpringBoard has
+      // finished starting, open Safari over the Home Screen; retry a few
+      // times because LaunchServices may still be settling.
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+        id ws = [wsClass respondsToSelector:@selector(defaultWorkspace)]
+            ? [wsClass defaultWorkspace] : nil;
+        for (int i = 0; i < 30; ++i) {
+          if ([ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
+              [ws openApplicationWithBundleID:@"com.apple.mobilesafari"]) {
+            NSLog(@"SafariDroid: Safari opened");
+            return;
+          }
+          usleep(500000);
+        }
+        NSLog(@"SafariDroid: Safari did not open");
+      });
       dispatch_async(orientationLockQueue(), ^{
         gSpringBoardReady = YES;
         publishOrientationLock(YES);  // a new SpringBoard: what it has now
