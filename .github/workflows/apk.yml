@@ -53,6 +53,9 @@ env:
   RVG_COMMITTED_METALLIBS: 1
   NDK_VERSION: 29.0.14206865
   XCODE_VERSION: "27.2"
+  # SafariDroid has no version tags of its own yet; without this build-apk.sh
+  # warns "no git tag" and the check below treats that warning as a failure.
+  VERSION_NAME: "0.1.0-safaridroid"
 
 jobs:
   ios-kept:
