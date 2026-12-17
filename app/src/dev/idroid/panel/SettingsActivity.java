@@ -407,7 +407,7 @@ public final class SettingsActivity extends Activity {
         if (Device.current(this) == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
             PhoneDisplay display = Device.phoneDisplay(this, prefs.getInt(PhoneDisplay.WIDTH, 390),
-                    prefs.getInt(PhoneDisplay.SCALE, 3));
+                    prefs.getInt(PhoneDisplay.SCALE, 2));
             LinearLayout screen = group(getString(R.string.phone_display));
             row(screen, getString(R.string.phone_zoom), getString(R.string.phone_points, display.points),
                     v -> chooseDisplay(prefs, display, true));
@@ -503,7 +503,7 @@ public final class SettingsActivity extends Activity {
                     prefs.getBoolean(QuickButton.ENABLED, false),
                     (button, checked) -> prefs.edit().putBoolean(QuickButton.ENABLED, checked).apply());
             ui.switchRow(guest, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
-                    prefs.getBoolean(CameraLink.ENABLED, true),
+                    prefs.getBoolean(CameraLink.ENABLED, false),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
             if (prefs.getBoolean(CameraLink.HAS_WIDE, false))
                 ui.switchRow(guest, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
