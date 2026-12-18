@@ -208,6 +208,91 @@ static void watchOrientationLock(void) {
   });
 }
 
+// SafariDroid kiosk, second layer (fwprep's kiosk.go hides the bundles before boot):
+// Safari is the only app that may run. Once SpringBoard has finished starting, watch
+// the process table and kill the main process of any other .app that gets started
+// (a leftover icon, a URL scheme, a notification tap, an app fwprep could not hide),
+// then bring Safari back. App extensions (.appex: keyboard, share sheet, document
+// and photo pickers) and XPC services (WebKit's WebContent/Networking/GPU) are not
+// .app main processes and are left alone, as are SpringBoard itself (Home Screen,
+// Control Center, Notification Center) and the sheets Safari presents (auth,
+// Apple Pay, web auth) and iDroid's invisible clipboard helper. Files/Photos main
+// processes are killed like any other app; only their picker extensions survive.
+// If Safari itself is gone, reopen it. Polling the process table a few times a
+// second is the whole cost; decisions are cached per executable path.
+static BOOL kioskPathAllowed(NSString* path, NSMutableDictionary<NSString*, NSNumber*>* cache) {
+  NSNumber* cached = cache[path];
+  if (cached) return cached.boolValue;
+  BOOL allowed = YES;
+  NSRange app = [path rangeOfString:@".app/"];
+  if (app.location != NSNotFound && [path rangeOfString:@".appex/"].location == NSNotFound) {
+    NSString* rest = [path substringFromIndex:app.location + app.length];
+    if ([rest rangeOfString:@"/"].location == NSNotFound) {  // the app's main executable
+      NSString* bundle = [path substringToIndex:app.location + 4].lastPathComponent;
+      static NSSet<NSString*>* keep;
+      static dispatch_once_t once;
+      dispatch_once(&once, ^{
+        keep = [NSSet setWithObjects:@"MobileSafari.app", @"SpringBoard.app", @"CoreAuthUI.app",
+                                     @"PassbookUIService.app", @"WebSheet.app",
+                                     @"SharingViewService.app", @"AuthenticationServicesAgent.app",
+                                     @"QuickLookUIService.app", @"DocumentManagerUIService.app",
+                                     @"PhotosUIService.app", @"SafariViewService.app",
+                                     @"Install.app", @"Clip.app", nil];
+      });
+      allowed = [keep containsObject:bundle];
+    }
+  }
+  cache[path] = @(allowed);
+  return allowed;
+}
+
+static void openSafari(void) {
+  Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+  id ws = [wsClass respondsToSelector:@selector(defaultWorkspace)] ? [wsClass defaultWorkspace] : nil;
+  if ([ws respondsToSelector:@selector(openApplicationWithBundleID:)])
+    [ws openApplicationWithBundleID:@"com.apple.mobilesafari"];
+}
+
+static void watchKiosk(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      NSMutableDictionary<NSString*, NSNumber*>* cache = [NSMutableDictionary dictionary];
+      NSTimeInterval lastOpen = 0;
+      for (;;) {
+        @autoreleasepool {
+          BOOL safariRunning = NO, killed = NO;
+          int bytes = proc_listpids(1 /* PROC_ALL_PIDS */, 0, NULL, 0);
+          size_t count = bytes > 0 ? (size_t)bytes / sizeof(int32_t) + 32 : 0;
+          int32_t* pids = count ? (int32_t*)calloc(count, sizeof(int32_t)) : NULL;
+          int got = pids ? proc_listpids(1, 0, pids, (int)(count * sizeof(int32_t))) : 0;
+          size_t n = got > 0 ? (size_t)got / sizeof(int32_t) : 0;
+          for (size_t i = 0; i < n; ++i) {
+            if (pids[i] <= 1 || pids[i] == getpid()) continue;
+            char buf[4096];
+            if (proc_pidpath(pids[i], buf, (uint32_t)sizeof buf) <= 0) continue;
+            NSString* path = [NSString stringWithUTF8String:buf];
+            if (!path) continue;
+            if ([path containsString:@"/MobileSafari.app/"]) safariRunning = YES;
+            if (!kioskPathAllowed(path, cache)) {
+              NSLog(@"SafariDroid kiosk: killing %@", path);
+              kill(pids[i], SIGKILL);
+              killed = YES;
+            }
+          }
+          free(pids);
+          NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+          if ((killed || !safariRunning) && now - lastOpen > 2) {
+            lastOpen = now;
+            openSafari();
+          }
+        }
+        usleep(300000);
+      }
+    });
+  });
+}
+
 // kHomeReady once SpringBoard says it has finished starting (written whole: the app sees it
 // appear by its name).
 static void watchHome(void) {
@@ -242,6 +327,7 @@ static void watchHome(void) {
         }
         NSLog(@"SafariDroid: Safari did not open");
       });
+      watchKiosk();  // from now on, no other app may run
       dispatch_async(orientationLockQueue(), ^{
         gSpringBoardReady = YES;
         publishOrientationLock(YES);  // a new SpringBoard: what it has now
@@ -554,6 +640,10 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   if (![bundleID isKindOfClass:NSString.class] || !bundleID.length || ![exe isKindOfClass:NSString.class] ||
       !exe.length || ![exe isEqualToString:exe.lastPathComponent])
     return @"Its Info.plist has no bundle identifier or executable.";
+  // SafariDroid kiosk: no new apps. Only iDroid's invisible clipboard helper may
+  // still be installed or updated; anything else is refused, not installed-then-hidden.
+  if (![bundleID isEqual:@"dev.idroid.install"] && ![bundleID isEqual:@"dev.idroid.clip"])
+    return @"SafariDroid is Safari only: other apps cannot be installed.";
   if ([blocked containsObject:bundleID]) {
     *deferred = YES;
     report(@"waiting", nil);

@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v22\n"
+const launchdPruneVersion = "p1-2-v23-safaridroid\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -536,10 +536,36 @@ func isWatch(root string) bool { return productName(root) == "Watch OS" }
 // isMac says whether the root's firmware is macOS (SystemVersion.plist's ProductName).
 func isMac(root string) bool { return productName(root) == "macOS" }
 
+// SafariDroid kiosk: daemons only the hidden apps (kiosk.go) ever ask for. They were
+// re-enabled for those apps (see launchdReenabledLabels); with the apps gone nobody
+// legitimate asks, and each documented failure mode is a dead pane in a hidden app,
+// not a spin loop: the App Store shows it cannot connect, the wallpaper gallery
+// waits, Books cannot open a book. ScreenTimeAgent and dmd go together, so the
+// reconnect loop between them has no process left to run it. Deliberately kept:
+// everything Safari or Control Center can ask for (sharingd, donotdisturbd,
+// intelligentroutingd, siriactionsd/linkd, chronod, assistantd for dictation,
+// locationd, videocodecd, account/iCloud services for passwords and tabs,
+// mobileassetd, photoanalysisd, homed, liveactivitiesd).
+var kioskDisabledLabels = []string{
+	"com.apple.amsaccountsd",
+	"com.apple.appstored",
+	"com.apple.itunesstored",
+	"com.apple.jetpackassetd",
+	"com.apple.duetexpertd",
+	"com.apple.bookassetd",
+	"com.apple.financed",
+	"com.apple.ScreenTimeAgent",
+	"com.apple.dmd",
+	"com.apple.generativeexperiencesd",
+}
+
 // disabledLabels are the labels disabled on the root's kind of device.
 func disabledLabels(watch bool) []string {
 	if !watch {
-		return launchdDisabledLabels
+		// The phone system is SafariDroid: Safari only, plus the kiosk prune.
+		out := make([]string, 0, len(launchdDisabledLabels)+len(kioskDisabledLabels))
+		out = append(out, launchdDisabledLabels...)
+		return append(out, kioskDisabledLabels...)
 	}
 	var out []string
 	for _, l := range launchdDisabledLabels {
@@ -740,6 +766,13 @@ func jobCmd(args []string) error {
 	// where the stamp is this version): a step that fails leaves the next run to finish it.
 	if err := stageSystemApps(*root); err != nil {
 		return err
+	}
+	// SafariDroid: Safari only (kiosk.go). This is the update path: the app runs
+	// `fwprep job` before every boot, so a root prepared before the kiosk existed
+	// is converted in place on the first boot after an APK update, firmware and
+	// data untouched. Never blocks the boot: the guest daemon enforces it too.
+	if err := safariKiosk(*root); err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: kiosk: %v\n", err)
 	}
 	if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root)); err != nil {
 		return err

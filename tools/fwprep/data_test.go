@@ -366,12 +366,19 @@ func TestJobMigratesStagedSystemApps(t *testing.T) {
 	if err := jobCmd([]string{"-root", root}); err != nil {
 		t.Fatalf("jobCmd: %v", err)
 	}
-	got := existingBundleContainers(filepath.Join(root, "private/var/containers/Bundle/Application"))
-	if _, ok := got["com.apple.Home"]; !ok {
-		t.Fatalf("jobCmd did not migrate Home.app into bundle container: %v", got)
+	// SafariDroid kiosk (kiosk.go): `fwprep job` is the update path, so on the first
+	// boot after an APK update the migrated Home container and the built-in
+	// Preferences bundle are hidden aside, not left openable.
+	hidden := filepath.Join(root, kioskHiddenDir)
+	if _, err := os.Stat(filepath.Join(hidden, "Applications/Preferences.app")); err != nil {
+		t.Fatalf("kiosk did not hide Preferences.app: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "Applications/Preferences.app")); err != nil {
-		t.Fatalf("built-in Preferences.app should stay in /Applications: %v", err)
+	containers, _ := filepath.Glob(filepath.Join(hidden, "containers/*/Home.app"))
+	if len(containers) != 1 {
+		t.Fatalf("kiosk did not hide migrated Home.app container: %v", containers)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Applications/Preferences.app")); !os.IsNotExist(err) {
+		t.Fatalf("Preferences.app still in /Applications: %v", err)
 	}
 	if _, err := os.Stat(watchCache); !os.IsNotExist(err) {
 		t.Fatalf("stale watchOS LaunchServices cache was not cleared: %v", err)

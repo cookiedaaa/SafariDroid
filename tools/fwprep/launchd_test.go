@@ -209,16 +209,15 @@ func repruneRoot(t *testing.T, stamp string, fresh bool) {
 	const chronodKey = "/System/Library/LaunchDaemons/com.apple.chronod.plist"
 	onDemand := []string{
 		"com.apple.photoanalysisd", "com.apple.siriactionsd", "com.apple.linkd",
-		"com.apple.intelligentroutingd", "com.apple.generativeexperiencesd",
-		"com.apple.amsaccountsd", "com.apple.appstored", "com.apple.itunesstored",
-		"com.apple.jetpackassetd", "com.apple.duetexpertd", "com.apple.mobileassetd",
+		"com.apple.intelligentroutingd",
+		"com.apple.mobileassetd",
 		"com.apple.cloudd", "com.apple.apsd", "com.apple.appleaccountd",
 		"com.apple.appleidsetupd", "com.apple.akd", "com.apple.cdpd",
 		"com.apple.followupd", "com.apple.adid", "com.apple.ctkd",
 		"com.apple.identityservicesd", "com.apple.syncdefaultsd",
 		"com.apple.findmy.findmylocated", "com.apple.icloud.findmydeviced",
 		"com.apple.icloud.searchpartyd",
-		"com.apple.financed", "com.apple.ScreenTimeAgent", "com.apple.dmd", "com.apple.homed",
+		"com.apple.homed",
 		"com.apple.biomed", "com.apple.spotlight.IndexAgent",
 	}
 	jobKey := func(label string) string { return "/System/Library/LaunchDaemons/" + label + ".plist" }
@@ -774,24 +773,21 @@ func TestControlWidgetIntentDaemons(t *testing.T) {
 	}
 }
 
-// bookassetd is not disabled: Apple Books imports and opens local EPUB/PDF files through
-// its Mach service, and an old root that had it disabled gets it back on demand.
-func TestBookassetdReenabled(t *testing.T) {
+// SafariDroid kiosk: bookassetd serves only the hidden Books app, so it is disabled
+// like the other kiosk labels (kiosk_test.go), even on a root that had it enabled.
+func TestBookassetdKioskDisabled(t *testing.T) {
 	const label = "com.apple.bookassetd"
-	for _, l := range launchdDisabledLabels {
+	found := false
+	for _, l := range disabledLabels(false) {
 		if l == label {
-			t.Fatalf("%s is in launchdDisabledLabels", label)
+			found = true
 		}
+	}
+	if !found {
+		t.Fatalf("%s is not in disabledLabels(false)", label)
 	}
 	db := filepath.Join(t.TempDir(), "com.apple.xpc.launchd")
 	if err := os.MkdirAll(db, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old, err := plist.MarshalIndent(map[string]any{label: true}, plist.XMLFormat, "\t")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(db, "disabled.plist"), old, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := disableDaemons(db, false); err != nil {
@@ -805,35 +801,20 @@ func TestBookassetdReenabled(t *testing.T) {
 	if _, err := plist.Unmarshal(raw, &disabled); err != nil {
 		t.Fatal(err)
 	}
-	if _, off := disabled[label]; off {
-		t.Errorf("%s still disabled on a root that had it so", label)
+	if _, off := disabled[label]; !off {
+		t.Errorf("%s not disabled", label)
 	}
-
-	const key = "/System/Library/LaunchDaemons/com.apple.bookassetd.plist"
 	doc := map[string]any{
 		"LaunchDaemons": map[string]any{
-			key: map[string]any{
+			"/System/Library/LaunchDaemons/com.apple.bookassetd.plist": map[string]any{
 				"Label":        label,
-				"RunAtLoad":    true,
-				"KeepAlive":    true,
-				"LaunchEvents": map[string]any{"x": true},
 				"MachServices": map[string]any{"com.apple.bookassetd": true},
 			},
 		},
 	}
 	pruneLaunchdDoc(doc)
-	lds := doc["LaunchDaemons"].(map[string]any)
-	job, ok := lds[key].(map[string]any)
-	if !ok {
-		t.Fatalf("%s was removed from launchd.plist", label)
-	}
-	if _, ok := job["MachServices"]; !ok {
-		t.Errorf("%s lost MachServices after prune", label)
-	}
-	for _, eager := range []string{"RunAtLoad", "KeepAlive", "LaunchEvents"} {
-		if _, present := job[eager]; present {
-			t.Errorf("%s kept eager key %s after prune", label, eager)
-		}
+	if _, ok := doc["LaunchDaemons"].(map[string]any)["/System/Library/LaunchDaemons/com.apple.bookassetd.plist"]; ok {
+		t.Errorf("%s kept in launchd.plist after prune", label)
 	}
 }
 

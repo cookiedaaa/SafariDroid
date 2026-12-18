@@ -115,6 +115,11 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 	if err := stageSystemApps(root); err != nil {
 		return err
 	}
+	// SafariDroid: Safari only (kiosk.go). Never blocks the install: the guest
+	// daemon enforces the same rule at runtime if a bundle cannot be moved.
+	if err := safariKiosk(root); err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: kiosk: %v\n", err)
+	}
 	if err := markMigrated(root, v); err != nil {
 		return err
 	}
